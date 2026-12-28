@@ -1,2 +1,9 @@
 __pycache__/
+*.pyc
+.venv/
+venv/
 .DS_Store
+Thumbs.db
+
+# 脚本输出，随时可以重新生成
+examples/demo/out/

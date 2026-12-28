@@ -1,0 +1,11 @@
+{
+  "name": "示例表情",
+  "intro": "用一张九格图试跑抠图、对齐、配字和转动图。",
+  "copyright": "非哥",
+  "outline": 5,
+  "stickers": [
+    {"id": "01", "text": "收到", "meaning": "收到", "source": "raw/01.png",
+     "grid": "3x3", "anchor": "bottom", "order": [1, 2, 4, 5, 6, 5, 4, 2, 1],
+     "duration": [110, 100, 100, 140, 220, 140, 100, 100, 110]}
+  ]
+}
