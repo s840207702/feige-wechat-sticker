@@ -18,6 +18,12 @@ SIZE = 240
 FONT = Path(__file__).resolve().parent.parent / "assets/NotoSansSC-Black-subset.otf"
 
 
+def ensure_dir(path):
+    """目录已存在就跳过：WorkBuddy 的沙箱里，对已有目录再 mkdir(exist_ok=True) 也会报错。"""
+    if not path.is_dir():
+        path.mkdir(parents=True, exist_ok=True)
+
+
 # ---------- 抠图 ----------
 def cutout(im):
     """按四周实测的背景色抠图，并去掉边缘沾上的背景色。已有透明底的直接用。"""
@@ -303,8 +309,8 @@ def contact(frames, ids, path):
 def build(work, only=None):
     cfg = json.loads((work / "stickers.json").read_text("utf-8"))
     out = work / "out"
-    (out / "gif").mkdir(parents=True, exist_ok=True)
-    (out / "frames").mkdir(exist_ok=True)
+    ensure_dir(out / "gif")
+    ensure_dir(out / "frames")
     for s in cfg["stickers"]:
         if only and s["id"] not in only:
             continue
@@ -381,7 +387,7 @@ def fit_png(im, size, margin):
 
 def assets(work, cover, banner, icon, head):
     out = work / "out"
-    out.mkdir(exist_ok=True)
+    ensure_dir(out)
     if cover:
         cut = cutout(Image.open(work / cover))
         fit_png(cut, 240, 6).save(out / "封面.png", optimize=True)
@@ -416,7 +422,7 @@ def redpacket(work, src):
     x, y = (im.width - w) // 2, (im.height - h) // 2
     im = im.crop((x, y, x + w, y + h))
     out = work / "out"
-    out.mkdir(exist_ok=True)
+    ensure_dir(out)
     p = out / "红包封面.jpg"
     for q in (95, 92, 88, 84, 80, 74, 68):
         im.save(p, quality=q, subsampling=0)
@@ -457,7 +463,7 @@ def info(work, cfg):
     if not 1 <= len(intro) <= 80: bad.append("介绍 intro 要 1 到 80 个字")
     if not 1 <= len(owner) <= 10: bad.append("版权信息 copyright 要 1 到 10 个字")
     rows = "".join(f"| {s['id']} | gif/{s['id']}.gif | {s.get('meaning', '')} |\n" for s in cfg["stickers"])
-    (work / "out").mkdir(exist_ok=True)
+    ensure_dir(work / "out")
     (work / "out/投稿资料.md").write_text(
         f"# 投稿资料\n\n- 名称：{name}\n- 介绍：{intro}\n- 版权信息：{owner}\n"
         f"- 横幅：横幅.jpg\n- 封面：封面.png\n- 聊天图标：聊天图标.png\n\n"
