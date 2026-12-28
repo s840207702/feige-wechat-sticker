@@ -195,6 +195,15 @@ def align(frames, anchor):
     return out
 
 
+def row_drift(frames, cols):
+    """九格图每一行的站位高度常常不同，返回各行脚底高差占身高的比例。"""
+    boxes = [solid_box(f) for f in frames]
+    rows = [[b for b in boxes[i:i + cols] if b] for i in range(0, len(boxes), cols)]
+    feet = [float(np.median([b[3] for b in row])) for row in rows if row]
+    tall = float(np.median([b[3] - b[1] for b in boxes if b]))
+    return (max(feet) - min(feet)) / tall
+
+
 def find_font(cfg):
     p = Path(cfg.get("font") or FONT).expanduser()
     if not p.exists():
@@ -313,6 +322,8 @@ def build(work, only=None):
             c, r = map(int, s.get("grid", "3x3").split("x"))
             frames = split_grid(Image.open(src), c, r)
             anchor = s.get("anchor", "bottom")
+            if anchor == "cell" and row_drift(frames, c) > 0.03:
+                print("  可疑：原图每一行的站位高度不同，用 cell 播放时人会上下飘，把 anchor 改成 bottom")
         ids = s.get("order") or list(range(1, len(frames) + 1))
         if min(ids) < 1 or max(ids) > len(frames):
             sys.exit(f"{s['id']} 的 order 超出范围，只有 1 到 {len(frames)}。")
