@@ -104,8 +104,8 @@ python3 -m pip install -r ~/.workbuddy/skills/wechat-sticker-maker/requirements.
 
 <table>
 <tr>
-<td width="50%" align="center"><img src="./examples/images/redpacket.jpg" width="70%" alt="红包封面成品"><br><sub>红包封面成品</sub></td>
-<td width="50%" align="center"><img src="./examples/images/redpacket-preview.jpg" width="70%" alt="加上昵称和按钮的示意图"><br><sub>自动出的示意图：看脸有没有被字和按钮挡住</sub></td>
+<td width="50%" align="center" valign="top"><img src="./examples/images/redpacket.jpg" width="70%" alt="红包封面成品"><br><sub>红包封面成品</sub></td>
+<td width="50%" align="center" valign="top"><img src="./examples/images/redpacket-preview.jpg" width="70%" alt="加上昵称和按钮的示意图"><br><sub>自动出的示意图：看脸有没有被字和按钮挡住</sub></td>
 </tr>
 </table>
 
