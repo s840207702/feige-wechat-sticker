@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""微信表情本地处理：抠图、对齐、配字、转 GIF、投稿图和规格检查。"""
+"""微信表情本地处理：抠图、对齐、配字、转 GIF、找坏帧、投稿资料、红包封面和规格检查。"""
 import argparse, html, json, shutil, subprocess, sys, tempfile
 from collections import deque
 from pathlib import Path
@@ -8,14 +8,14 @@ try:
     import numpy as np
     from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 except ImportError:
-    sys.exit("缺少依赖，请运行：python3 -m pip install Pillow numpy")
+    sys.exit(f"缺少 Pillow 或 numpy，请运行：\n  \"{sys.executable}\" -m pip install Pillow numpy\n"
+             "如果提示环境受系统管理，先建一个虚拟环境再装，之后都用那个环境里的 python 运行本脚本。")
+for _s in (sys.stdout, sys.stderr):      # Windows 终端默认不是 UTF-8
+    if hasattr(_s, "reconfigure"):
+        _s.reconfigure(encoding="utf-8", errors="replace")
 
 SIZE = 240
-FONTS = [
-    "~/Library/Fonts/NotoSansCJKsc-Black.otf", "/Library/Fonts/NotoSansCJKsc-Black.otf",
-    "~/Library/Fonts/SourceHanSansSC-Heavy.otf", "C:/Windows/Fonts/SourceHanSansSC-Heavy.otf",
-    "/usr/share/fonts/opentype/noto/NotoSansCJK-Black.ttc",
-]
+FONT = Path(__file__).resolve().parent.parent / "assets/NotoSansSC-Black-subset.otf"
 
 
 # ---------- 抠图 ----------
@@ -128,6 +128,51 @@ def video_frames(path, count, start=None, end=None):
     return [cutout(ims[i]) for i in pick], (e - s) / fps * 1000 / count
 
 
+# ---------- 找坏帧 ----------
+HUES = ("红", "黄", "绿", "青", "蓝", "紫")
+
+
+def color_parts(f):
+    """每种鲜艳颜色占角色面积的比例，用来发现少了的道具和配饰。"""
+    a = np.asarray(f.convert("RGBA")).astype(np.float32)
+    on = a[..., 3] > 200
+    rgb = a[..., :3][on]
+    if not len(rgb):
+        return np.zeros(6)
+    mx, mn = rgb.max(1), rgb.min(1)
+    d = np.maximum(mx - mn, 1)
+    r, g, b = rgb.T
+    h = np.where(mx == r, ((g - b) / d) % 6, np.where(mx == g, (b - r) / d + 2, (r - g) / d + 4))
+    vivid = ((mx - mn) > 90) & ((mx - mn) / np.maximum(mx, 1) > 0.5)
+    return np.array([(vivid & (np.round(h).astype(int) % 6 == i)).sum() for i in range(6)]) / len(rgb)
+
+
+def inspect(frames, ids):
+    """返回可疑帧说明。ids 是每一帧在原图里的格子编号。"""
+    notes, n = [], len(frames)
+    parts = np.stack([color_parts(f) for f in frames])
+    for c in range(6):
+        mid = np.median(parts[:, c])
+        if mid > 0.012:
+            bad = [ids[i] for i in range(n) if parts[i, c] < mid * 0.4]
+            if bad:
+                notes.append(f"第 {'、'.join(map(str, bad))} 格的{HUES[c]}色明显比别的格少，可能丢了道具或配饰")
+    boxes = [solid_box(f) for f in frames]
+    if n >= 5:
+        small = np.stack([np.asarray(Image.alpha_composite(Image.new("RGBA", f.size, "white"), f)
+                                     .convert("L").resize((60, 60))).astype(np.float32) for f in frames])
+        dist = lambda i, j: float(np.abs(small[i % n] - small[j % n]).mean())
+        step = [dist(i, i + 1) for i in range(n)]
+        mid = float(np.median(step)) + 0.3
+        for i in range(n):
+            around = min(step[i - 1], step[i])
+            if around > mid * 1.15 and dist(i - 1, i + 1) < around * 0.6:
+                notes.append(f"第 {ids[i]} 格和前后都接不上，去掉它可能更顺")
+        if step[-1] > max(mid * 2, max(step[:-1]) * 1.2):
+            notes.append("最后一帧接不回第一帧，循环时会跳")
+    return notes
+
+
 # ---------- 排版 ----------
 def solid_box(f):
     return f.getchannel("A").point(lambda v: 255 if v > 90 else 0).getbbox()
@@ -151,14 +196,19 @@ def align(frames, anchor):
 
 
 def find_font(cfg):
-    for p in [cfg.get("font")] + FONTS:
-        if p and Path(p).expanduser().exists():
-            return str(Path(p).expanduser())
-    sys.exit("找不到可商用中文字体，请在 stickers.json 的 font 里填思源黑体等字体的路径。")
+    p = Path(cfg.get("font") or FONT).expanduser()
+    if not p.exists():
+        sys.exit(f"找不到字体 {p}，请在 stickers.json 的 font 里填一个可商用中文字体的路径。")
+    return str(p)
 
 
 def caption_layer(text, font_path, scale, color="#1d1d1f"):
     S = SIZE * scale
+    probe = ImageFont.truetype(font_path, 40)
+    blank = bytes(probe.getmask("\uffff"))
+    lost = [c for c in text if not c.isspace() and bytes(probe.getmask(c)) == blank]
+    if lost:
+        sys.exit(f"字体里没有这些字：{''.join(lost)}。换个写法，或在 stickers.json 的 font 里填别的字体。")
     size = 46
     while size > 18:
         font = ImageFont.truetype(font_path, size * scale)
@@ -230,13 +280,14 @@ def save_gif(frames, durations, path, limit=490 * 1024):
             break
 
 
-def contact(frames, path):
-    n = len(frames)
+def contact(frames, ids, path):
+    n, font = len(frames), ImageFont.truetype(str(FONT), 22)
     im = Image.new("RGB", (SIZE * n, SIZE * 2), "#ededed")
     im.paste("#191919", (0, SIZE, SIZE * n, SIZE * 2))
     for i, f in enumerate(frames):
         im.paste(f, (i * SIZE, 0), f)
         im.paste(f, (i * SIZE, SIZE), f)
+        ImageDraw.Draw(im).text((i * SIZE + 6, 2), str(ids[i]), font=font, fill="#d33")
     im.save(path)
 
 
@@ -262,15 +313,20 @@ def build(work, only=None):
             c, r = map(int, s.get("grid", "3x3").split("x"))
             frames = split_grid(Image.open(src), c, r)
             anchor = s.get("anchor", "bottom")
-        if s.get("order"):
-            frames = [frames[i - 1] for i in s["order"]]
-        frames = compose(align(frames, anchor), s, cfg)
+        ids = s.get("order") or list(range(1, len(frames) + 1))
+        if min(ids) < 1 or max(ids) > len(frames):
+            sys.exit(f"{s['id']} 的 order 超出范围，只有 1 到 {len(frames)}。")
+        frames = [frames[i - 1] for i in ids]
+        frames = align(frames, anchor)
+        for note in inspect(compose(frames, {"outline": 0}, cfg), ids):
+            print(f"  可疑：{note}")
+        frames = compose(frames, s, cfg)
         dur = list(dur) if isinstance(dur, list) else [dur or 110] * len(frames)
         if len(dur) != len(frames):
             sys.exit(f"{s['id']} 的 duration 有 {len(dur)} 个，画面有 {len(frames)} 帧，数量要一致。")
         if s.get("pingpong"):
-            frames, dur = frames + frames[-2:0:-1], dur + dur[-2:0:-1]
-        contact(frames, out / "frames" / f"{s['id']}.png")
+            frames, dur, ids = (x + x[-2:0:-1] for x in (frames, dur, list(ids)))
+        contact(frames, ids, out / "frames" / f"{s['id']}.png")
         save_gif(frames, dur, out / "gif" / f"{s['id']}.gif")
     preview(work, cfg)
     qa(work)
@@ -284,18 +340,18 @@ def preview(work, cfg):
             v = int((work / "out/gif" / f"{s['id']}.gif").stat().st_mtime)
             cards += f'<figure><img src="gif/{s["id"]}.gif?{v}" alt="{t}"><figcaption>{s["id"]} {t}</figcaption></figure>'
     extra = ""
-    for name in ("横幅.jpg", "封面.png", "聊天图标.png"):
+    for name in ("横幅.jpg", "封面.png", "聊天图标.png", "红包封面.jpg", "红包封面-示意.jpg"):
         p = work / "out" / name
         if p.exists():
             extra += f'<figure><img src="{name}?{int(p.stat().st_mtime)}" alt="{p.stem}"><figcaption>{p.stem}</figcaption></figure>'
     if extra:
-        extra = f'<section class="l"><h2>横幅、封面、聊天图标</h2><div class="g">{extra}</div></section>'
+        extra = f'<section class="l"><h2>投稿配图</h2><div class="g">{extra}</div></section>'
     page = f"""<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <title>{html.escape(cfg.get('name', '表情包'))}</title><style>
 body{{margin:0;font:15px -apple-system,"PingFang SC","Microsoft YaHei",sans-serif}}
 section{{padding:32px 40px}}h2{{margin:0 0 20px;font-size:17px;font-weight:600}}
 .g{{display:flex;flex-wrap:wrap;gap:28px}}figure{{margin:0;text-align:center}}figcaption{{margin-top:8px;opacity:.6}}
-.l{{background:#ededed;color:#111}}.d{{background:#191919;color:#eee}}.s img{{width:120px}}</style>
+.l{{background:#ededed;color:#111}}.d{{background:#191919;color:#eee}}.s img{{width:120px}}img{{max-height:480px}}</style>
 <section class="l"><h2>浅色聊天背景</h2><div class="g">{cards}</div></section>
 <section class="d"><h2>深色聊天背景</h2><div class="g">{cards}</div></section>
 <section class="l s"><h2>聊天里的实际大小</h2><div class="g">{cards}</div></section>{extra}</html>"""
@@ -338,12 +394,73 @@ def assets(work, cover, banner, icon, head):
     qa(work)
 
 
+def redpacket(work, src):
+    """微信红包封面图：957×1278，不超过 500KB。"""
+    im = Image.open(work / src).convert("RGB")
+    w, h = 957, 1278
+    if min(im.width / w, im.height / h) < 0.9:
+        print("  注意：原图偏小，放大后会糊，建议重新生成更大的竖图。")
+    k = max(w / im.width, h / im.height)
+    im = im.resize((max(w, round(im.width * k)), max(h, round(im.height * k))), Image.LANCZOS)
+    x, y = (im.width - w) // 2, (im.height - h) // 2
+    im = im.crop((x, y, x + w, y + h))
+    out = work / "out"
+    out.mkdir(exist_ok=True)
+    p = out / "红包封面.jpg"
+    for q in (95, 92, 88, 84, 80, 74, 68):
+        im.save(p, quality=q, subsampling=0)
+        if p.stat().st_size <= 490 * 1024:
+            break
+    # 示意：按平台制作规范画出拆红包页，上半部压着昵称和祝福语，底部是弧线和“開”字按钮
+    H = 1565
+    pv = Image.new("RGB", (w, H), "#c8453a")
+    mask = Image.new("L", (w, h), 0)
+    md = ImageDraw.Draw(mask)
+    md.rectangle((0, 0, w, 1150), fill=255)
+    md.ellipse((-150, 900, w + 150, h), fill=255)
+    pv.paste(im, (0, 0), mask)
+    d = ImageDraw.Draw(pv, "RGBA")
+    d.ellipse((w // 2 - 155, 1092, w // 2 + 155, 1402), fill="#ebcd9a")
+    f = lambda n: ImageFont.truetype(str(FONT), n)
+    d.text((w // 2, 1247), "开", font=f(130), fill="#3b3b3b", anchor="mm")
+    d.rectangle((153, 252, 804, 580), outline=(255, 255, 255, 170), width=3)
+    d.text((w // 2, 310), "昵称的红包", font=f(48), fill="#f7dfb5", anchor="mm")
+    d.text((w // 2, 430), "恭喜发财，大吉大利", font=f(66), fill="#f7dfb5", anchor="mm")
+    pv.save(out / "红包封面-示意.jpg", quality=90)
+    top = np.asarray(im.convert("L").crop((153, 252, 804, 580)).resize((160, 80))).astype(np.float32)
+    busy = float(np.abs(np.diff(top, axis=0)).mean() + np.abs(np.diff(top, axis=1)).mean())
+    if busy > 6:
+        print("  可疑：上半部放昵称和祝福语的地方图案偏复杂，可能看不清字，也可能过不了审。")
+    ok = im.size == (w, h) and p.stat().st_size <= 500 * 1024
+    print(f"  红包封面.jpg  {im.width}×{im.height}  {p.stat().st_size / 1024:.0f}KB  {'通过' if ok else '不合格'}")
+    print("  红包封面-示意.jpg 只用来看脸有没有被字或按钮挡住，不用提交；真实位置以平台预览为准。")
+    preview(work, json.loads((work / "stickers.json").read_text("utf-8")))
+
+
+def info(work, cfg):
+    """核对文字资料并写成投稿资料.md。返回问题列表。"""
+    bad = []
+    name, intro, owner = (str(cfg.get(k, "")).strip() for k in ("name", "intro", "copyright"))
+    if not 1 <= len(name) <= 8: bad.append("名称要 1 到 8 个字")
+    if not name.isalnum(): bad.append("名称不要带标点和空格")
+    if not 1 <= len(intro) <= 80: bad.append("介绍 intro 要 1 到 80 个字")
+    if not 1 <= len(owner) <= 10: bad.append("版权信息 copyright 要 1 到 10 个字")
+    rows = "".join(f"| {s['id']} | gif/{s['id']}.gif | {s.get('meaning', '')} |\n" for s in cfg["stickers"])
+    (work / "out").mkdir(exist_ok=True)
+    (work / "out/投稿资料.md").write_text(
+        f"# 投稿资料\n\n- 名称：{name}\n- 介绍：{intro}\n- 版权信息：{owner}\n"
+        f"- 横幅：横幅.jpg\n- 封面：封面.png\n- 聊天图标：聊天图标.png\n\n"
+        f"| 编号 | 文件 | 含义词 |\n| --- | --- | --- |\n{rows}", "utf-8")
+    return bad
+
+
 def qa(work):
     cfg = json.loads((work / "stickers.json").read_text("utf-8"))
-    bad, seen, n = [], set(), 0
+    bad, seen, n, todo = [], set(), 0, []
     for s in cfg["stickers"]:
         p = work / "out/gif" / f"{s['id']}.gif"
         if not p.exists():
+            todo.append(f"{s['id']}.gif")
             continue
         n += 1
         im, kb = Image.open(p), p.stat().st_size / 1024
@@ -372,10 +489,19 @@ def qa(work):
             bad += [] if ok else [name]
         else:
             print(f"  {name}  还没做")
+            todo.append(name)
+    words = info(work, cfg)
+    print(f"  投稿资料.md  {'；'.join(words) or '通过'}")
+    bad += words
     if n < 8:
         print(f"  目前 {n} 个，整套至少要 8 个（只交单品可忽略）")
-    print("规格检查通过，画面还要自己看一遍。" if not bad else f"有 {len(bad)} 处要改。")
-    return not bad
+    if bad:
+        print(f"有 {len(bad)} 处要改。")
+    elif todo:
+        print(f"做好的都合格，还差：{'、'.join(todo)}")
+    else:
+        print("规格检查全部通过，画面还要自己看一遍。")
+    return not bad and not todo
 
 
 def main():
@@ -388,12 +514,15 @@ def main():
         a.add_argument("--" + k)
     a.add_argument("--head", type=float, default=0.5, help="头部占封面角色高度的比例")
     q = sub.add_parser("qa"); q.add_argument("work", type=Path)
+    h = sub.add_parser("redpacket"); h.add_argument("work", type=Path); h.add_argument("source", help="竖版原图，相对作品目录")
     x = ap.parse_args()
     if x.cmd == "check":
         print("Pillow、numpy 已就绪；ffmpeg", "已就绪" if shutil.which("ffmpeg") else "没有（只影响视频路线）")
-        print("字体：", next((p for p in FONTS if Path(p).expanduser().exists()), "没找到思源黑体，请在 stickers.json 里指定"))
+        print("字体：", "已就绪（内置，可商用）" if FONT.exists() else "技能文件不全，请重新下载")
     elif x.cmd == "build":
         build(x.work, x.only)
+    elif x.cmd == "redpacket":
+        redpacket(x.work, x.source)
     elif x.cmd == "assets":
         assets(x.work, x.cover, x.banner, x.icon, x.head)
     else:
