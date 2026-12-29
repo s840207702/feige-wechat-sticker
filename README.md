@@ -10,7 +10,7 @@
 
 <sub>WeChat Sticker Maker　·　Agent Skill　·　MIT 开源</sub>
 
-[![测试](https://github.com/s840207702/wechat-sticker-maker/actions/workflows/test.yml/badge.svg)](https://github.com/s840207702/wechat-sticker-maker/actions/workflows/test.yml)
+[![测试](https://github.com/s840207702/feige-wechat-sticker/actions/workflows/test.yml/badge.svg)](https://github.com/s840207702/feige-wechat-sticker/actions/workflows/test.yml)
 [![许可证：MIT](https://img.shields.io/badge/license-MIT-E8590C.svg)](./LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-3776AB.svg)](./requirements.txt)
 
@@ -46,7 +46,7 @@
 WorkBuddy：
 
 ```bash
-git clone https://github.com/s840207702/wechat-sticker-maker.git ~/.workbuddy/skills/wechat-sticker-maker
+git clone https://github.com/s840207702/feige-wechat-sticker.git ~/.workbuddy/skills/wechat-sticker-maker
 ```
 
 其他支持 Agent Skill 的助手，把整个文件夹放进它的技能目录即可。
@@ -179,7 +179,7 @@ wechat-sticker-maker/
 └── tests/          自动测试
 ```
 
-改了什么见[更新记录](./CHANGELOG.md)。发现问题或想加功能，欢迎[提 Issue](https://github.com/s840207702/wechat-sticker-maker/issues)，附上出问题的九格图和脚本的提示会更好查。
+改了什么见[更新记录](./CHANGELOG.md)。发现问题或想加功能，欢迎[提 Issue](https://github.com/s840207702/feige-wechat-sticker/issues)，附上出问题的九格图和脚本的提示会更好查。
 
 ## 许可证
 
